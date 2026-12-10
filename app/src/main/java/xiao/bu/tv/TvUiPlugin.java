@@ -33,10 +33,12 @@ final class TvUiPlugin {
     static void attach(Context c,Listener value){
         listener=new WeakReference<>(value);
         final Context app=c.getApplicationContext();
-        // [lwwy-mod] Default theme is ui6 (银雾玻璃) for fresh installs. An existing
-        // saved choice is still honored; rejectRenderer keeps builtin as a safe fallback.
-        String id=app.getSharedPreferences("tv_ui",0).getString("selected","ui6");
-        if(!valid(id)){id="ui6";app.getSharedPreferences("tv_ui",0).edit().putString("selected",id).apply();}
+        // [tv-build] Default theme is ui3 (蓝色卡片) for the TV build: traditional
+        // TV layout with large text, and its settings use the in-app menu (no LAN
+        // management server needed). An existing saved choice is still honored;
+        // rejectRenderer keeps builtin as a safe fallback.
+        String id=app.getSharedPreferences("tv_ui",0).getString("selected","ui3");
+        if(!valid(id)){id="ui3";app.getSharedPreferences("tv_ui",0).edit().putString("selected",id).apply();}
         if("builtin".equals(id)&&active==null)return;
         if(active!=null&&active.id.equals(id)){notifyChanged();return;}
         selectAsync(app,id);

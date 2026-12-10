@@ -1290,17 +1290,20 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
     // (no TCP 9966-9975 or UDP 9966 listeners). Flip to true to restore either.
     private static final boolean ENABLE_UPDATE_CHECK = false;
     private static final boolean ENABLE_MANAGEMENT_SERVER = false;
-    // [lwwy-mod] Frosted-glass (ui6) panel: hide the program-guide handle/column and
-    // disable favorite actions, matching the simplified channel row. Other themes untouched.
-    private static final boolean UI6_SIMPLIFIED_PANEL = true;
+    // [tv-build] TV build keeps the full panel: program guide, long-press favorite and
+    // the favorite column are all available in every theme (including ui6). Disabled the
+    // phone-only simplification switch so TV users never lose those controls.
+    private static final boolean UI6_SIMPLIFIED_PANEL = false;
+    // [tv-build] 纯电视版精简总开关：按包名隔离，手机包(xiao.bu.tv)完全不受影响。
+    private static final boolean TV_MINIMAL = "xiao.bu.tv.tv".equals(BuildConfig.APPLICATION_ID);
     private static boolean isFrostedUi() {
         return TvUiPlugin.current() != null && "ui6".equals(TvUiPlugin.current().id);
     }
     private static boolean guideHidden() {
-        return UI6_SIMPLIFIED_PANEL && isFrostedUi();
+        return TV_MINIMAL || (UI6_SIMPLIFIED_PANEL && isFrostedUi());
     }
     private static boolean favoriteDisabled() {
-        return UI6_SIMPLIFIED_PANEL && isFrostedUi();
+        return TV_MINIMAL || (UI6_SIMPLIFIED_PANEL && isFrostedUi());
     }
     private boolean loadingActive;
     private final LinkedHashSet<String> favoriteChannelKeys =
@@ -1657,7 +1660,12 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         leftVerticalGesture = PlaybackGesturePolicy.left(preferences.getString(PlaybackGesturePolicy.LEFT_KEY, PlaybackGesturePolicy.LEFT_DEFAULT));
         rightVerticalGesture = PlaybackGesturePolicy.right(preferences.getString(PlaybackGesturePolicy.RIGHT_KEY, PlaybackGesturePolicy.RIGHT_DEFAULT));
         reverseUpDown = preferences.getBoolean(REVERSE_UP_DOWN, false);
-        autoStart = preferences.getBoolean(AUTO_START, false);
+        // [tv-build] One-time: auto start defaults ON for the TV build so the TV boots
+        // straight into live playback. Runs once so a later manual off is respected.
+        if(!preferences.getBoolean("auto_start_default_on_tv_v1",false))
+            preferences.edit().putBoolean(AUTO_START,true)
+                    .putBoolean("auto_start_default_on_tv_v1",true).apply();
+        autoStart = preferences.getBoolean(AUTO_START, true);
         // [lwwy-mod] One-time: background playback defaults off. Runs once so a later
         // manual enable in settings (if ever exposed) is still respected.
         if(!preferences.getBoolean("background_playback_default_off_v1",false))
@@ -1779,6 +1787,13 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         epgUrls = readConfiguredEpgUrls(preferences);
         epgUrl = epgUrls.length == 0 ? "" : epgUrls[0];
         flyMouseEnabled = preferences.getBoolean(FLY_MOUSE_ENABLED, false);
+        // [tv-build] Timeout source switching defaults to 5s on TV for unattended
+        // recovery. One-time migration only sets it when no explicit choice was saved.
+        if(!preferences.getBoolean("auto_switch_timeout_tv_v1",false)) {
+            if(!preferences.contains(AUTO_SWITCH_SOURCE_SECONDS))
+                preferences.edit().putInt(AUTO_SWITCH_SOURCE_SECONDS,5).apply();
+            preferences.edit().putBoolean("auto_switch_timeout_tv_v1",true).apply();
+        }
         autoSwitchSourceSeconds = preferences.getInt(AUTO_SWITCH_SOURCE_SECONDS,
                 preferences.getBoolean(AUTO_SWITCH_SOURCE, false) ? 5 : 0);
         if (!SourceSwitchTimeout.valid(autoSwitchSourceSeconds)) autoSwitchSourceSeconds = 0;
@@ -2888,10 +2903,12 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         closeChannelList();backPrompt.setVisibility(View.GONE);channelBar.removeCallbacks(hideChannelBar);channelBar.setVisibility(View.GONE);
         TvUiSettingsMenu model=new TvUiSettingsMenu(new TvUiSettingsMenu.Host(){
             public Bundle groups(){
-                // [lwwy-mod] 频道管理里隐藏"我的收藏"入口；收藏功能本身保留（长按收藏、频道列表仍可用）。
-                JSONArray groups=playlistManager.getGroupSettingsJson();int count=groups.length();
+                // [tv-build] 收藏功能全部隐藏：不再暴露"我的收藏"开关（收藏数据保留不删）。
+                JSONArray groups=playlistManager.getGroupSettingsJson();int count=groups.length()+(TV_MINIMAL?0:1);
                 String[] ids=new String[count],names=new String[count];boolean[] visible=new boolean[count];
-                for(int i=0;i<count;i++){JSONObject group=groups.optJSONObject(i);ids[i]=group.optString("id");names[i]=group.optString("name");visible[i]=group.optBoolean("enabled",true);}
+                int start=0;
+                if(!TV_MINIMAL){ids[0]="favorites";names[0]="我的收藏";visible[0]=playlistManager.isFavoritesGroupVisible();start=1;}
+                for(int i=start;i<count;i++){JSONObject group=groups.optJSONObject(i-start);ids[i]=group.optString("id");names[i]=group.optString("name");visible[i]=group.optBoolean("enabled",true);}
                 Bundle b=new Bundle();b.putStringArray("ids",ids);b.putStringArray("names",names);b.putBooleanArray("visible",visible);return b;
             }
             public void group(String id,boolean visible){
@@ -2909,7 +2926,11 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
                 b.putBoolean("updatePopupEnabled",AutoUpdater.popupEnabled(MainActivity.this));
                 b.putBoolean("liteBrowserSupported",LiteWebPlayback.supported());
                 b.putBoolean("boot",autoStart);b.putBoolean("reverse",reverseUpDown);b.putBoolean("clock",showDateTime);
-                b.putBoolean("position",showPlaybackPosition);b.putBoolean("speed",showNetworkSpeed);b.putBoolean("debug",showDebugInfo);b.putBoolean("epg",epgEnabled);b.putString("version",BuildConfig.VERSION_NAME);if(autoUpdater!=null){JSONObject u=autoUpdater.stateJson();b.putString("updateState",u.optString("state"));b.putString("updateVersion",u.optString("versionName"));}return b;
+                b.putBoolean("position",showPlaybackPosition);b.putBoolean("speed",showNetworkSpeed);b.putBoolean("debug",showDebugInfo);b.putBoolean("epg",epgEnabled);b.putString("version",BuildConfig.VERSION_NAME);
+                // [tv-build] expose current ui scale / theme for the TV menu's inline options.
+                b.putString("uiScale",uiScaleMode);
+                b.putString("themeId",TvUiPlugin.current()==null?"builtin":TvUiPlugin.current().id);
+                if(autoUpdater!=null){JSONObject u=autoUpdater.stateJson();b.putString("updateState",u.optString("state"));b.putString("updateVersion",u.optString("versionName"));}return b;
             }
             public void setting(String key,Object value){applyTvUiSetting("decodeMode".equals(key)?"channelDecodeMode":key,value);}
             public void source(int index){Channel c=currentChannel();if(c!=null&&index>=0&&index<c.sourceCount()&&index!=currentSourceIndex)switchCustomSource(index-currentSourceIndex,false,"");}
@@ -13774,6 +13795,8 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
             float d = TvUiChrome.scale(root);
             boolean frosted = "ui6".equals(id) || "ui5".equals(id);
             float radiusDp = frosted ? 22f : "ui2".equals(id) ? 20f : "ui3".equals(id) ? 10f : 0f;
+            // [tv-build] 缩小菜单按钮描边框：圆角 10→4，更贴合分组列的一行。
+            if (TV_MINIMAL && "ui3".equals(id)) radiusDp = 4f;
             bg.setCornerRadius(Math.round(radiusDp * d));
             if (frosted) {
                 // Same two-stop gradient + hairline stroke as the channel panel's
@@ -13783,7 +13806,8 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
                 bg.setStroke(Math.max(1, Math.round(d)), 0x668f8e8b);
             } else {
                 bg.setColor(palette.getInt("panel"));
-                bg.setStroke(Math.max(1, Math.round(d)), 0x33ffffff);
+                // [tv-build] 描边框变淡，避免比频道行更突出。
+                bg.setStroke(Math.max(1, Math.round(d)), TV_MINIMAL ? 0x14ffffff : 0x33ffffff);
             }
             textColor = palette.getInt("text");
         } else {
@@ -13818,6 +13842,16 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         // (panel left edge + the theme's own content inset).
         // ui6: Panel.onDraw draws the "频道" column header at 28*d inside the panel.
         int columnInset = themed ? Math.round(("ui6".equals(id) ? 28f : 16f) * d) : menuButtonDp(14f);
+        if (TV_MINIMAL && themed && "ui3".equals(id) && groupList.getWidth() > 0) {
+            // [tv-build] 对齐到频道分组标题的绘制左边缘。ui3 用 center(title,16,w-16,20)
+            // 绘制分组名，四个中文字符宽一致，实测其左边缘即为按钮框应对齐的基线。
+            Paint measure = new Paint();
+            measure.setTextSize(20f * d);
+            float textW = measure.measureText("央视频道");
+            float room = groupList.getWidth() - 32f * d;
+            float textLeft = 16f * d + Math.max(0f, (room - textW) / 2f);
+            columnInset = Math.round(groupList.getLeft() + textLeft);
+        }
         lp.leftMargin = channelListPanel.getLeft() + columnInset;
 
         // Vertical: base on the panel's actual bottom, not the screen bottom.

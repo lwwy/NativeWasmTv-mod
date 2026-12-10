@@ -12,6 +12,8 @@ import xiao.bu.tv.skin.TvUi;
 /** Reference layouts in a 960 x 540 coordinate space. No media APIs or I/O. */
 public abstract class SharedTvUi implements TvUi {
     public static final int RENDERER_API = 1;
+    // [tv-build] 纯电视版精简总开关：按包名隔离，手机包(xiao.bu.tv)完全不受影响。
+    private static final boolean TV_MINIMAL = "xiao.bu.tv.tv".equals(xiao.bu.tv.BuildConfig.APPLICATION_ID);
     /** The host supplies the same usable viewport and size preset for every UI part. */
     public interface Viewport {
         float themeScale();
@@ -283,7 +285,7 @@ public abstract class SharedTvUi implements TvUi {
             }
             super.onMeasure(widthSpec,heightSpec);
         }
-        void bind(Bundle b){data=b;String number=b.getString("number","");if(theme()==3&&number.length()>0&&number.length()<4)b.putString("number",("0000"+number).substring(number.length()));setContentDescription(b.getString("title","")+" "+b.getString("program",""));setActivated(b.getBoolean("selected"));if(!canScrollTitle()||!b.getString("title","").equals(measuredTitle))stopTitleScroll();schedulePulse();invalidate();}
+        void bind(Bundle b){data=b;setContentDescription(b.getString("title","")+" "+b.getString("program",""));setActivated(b.getBoolean("selected"));if(!canScrollTitle()||!b.getString("title","").equals(measuredTitle))stopTitleScroll();schedulePulse();invalidate();}
         void playbackBars(Canvas c,float x,float bottom,float width,int first,int second,int third){
             for(int i=0;i<3;i++){int phase=(beat+i*3)&7;float height=5+(phase<4?phase:7-phase)*5;box(c,x+i*(width+3),bottom-height,x+i*(width+3)+width,bottom,i==0?first:i==1?second:third,1);}
         }
@@ -368,10 +370,11 @@ public abstract class SharedTvUi implements TvUi {
                 centerNumber(c,data.getString("number",""),badgeLeft,badgeLeft+badgeWidth,h/2,theme()==3?13:16,0xffe1e4e7);
             }
             float left=channelLogo(c,theme()==2?82:theme()==3?53:73,h),available=w-left-(theme()==2?12:8)-(data.getBoolean("showFavorite",true)?34:0);
-            String program=data.getString("program","");boolean withProgram=program.length()>0;
+            // [tv-build] 隐藏频道名下方的节目预告小字，标题恢复垂直居中。
+            String program=TV_MINIMAL?"":data.getString("program","");boolean withProgram=program.length()>0;
             channelTitle(c,left,withProgram?h/2-(theme()==2?2:5):h/2+(theme()==4?8:7),20,playing&&!sel?accent():0xffeeeeef,available);
             if(withProgram)text(c,program,left,h/2+(theme()==3?20:17),14,0xffbcbfc3,available);
-            favoriteStar(c,w,h,sel);
+            if(!TV_MINIMAL)favoriteStar(c,w,h,sel);
         }
         private void favoriteStar(Canvas c,float w,float h,boolean rowFocused){
             if(!data.getBoolean("showFavorite",true))return;
@@ -444,7 +447,7 @@ public abstract class SharedTvUi implements TvUi {
             }
             box(canvas,0,0,w,h,theme()==2?0xe61b3335:theme()==3?panel():0x99252c38,theme()==4?0:h/2);
             float split=theme()==3?230:theme()==2?294:194;
-            String title=data.getString("title",""),number=data.getString("number","").replace(" |","");if(theme()==3&&number.length()>0&&number.length()<4)number=("0000"+number).substring(number.length());
+            String title=data.getString("title",""),number=data.getString("number","").replace(" |","");
             if(theme()==2){center(canvas,number,31,split-19,54,40,0xffefefef);center(canvas,title,31,split-19,89,22,0xffb8c4c5);}
             else if(theme()==3){center(canvas,title,26,split-14,50,20,0xffeeeeef);center(canvas,number,26,split-14,81,18,0xffcccccf);}
             else{p.setFakeBoldText(true);centerIdentity(canvas,number,16,split-16,47,38,0xffffffff);p.setFakeBoldText(false);centerIdentity(canvas,title,16,split-16,81,22,0xffeeeeef);}
@@ -458,6 +461,13 @@ public abstract class SharedTvUi implements TvUi {
             int at=s.indexOf(" · 线路");
             return at>=0?s.substring(0,at):s;
         }
+        // [tv-build] 去掉状态里的「· 线路 x/y」，只留「直播播放中」。
+        private String playbackStatusNoLine(){
+            String s=data.getString("status","");
+            int at=s.indexOf(" · 线路");
+            if(at<0)at=s.indexOf("线路");
+            return at>0?s.substring(0,at).trim():s;
+        }
         private String ui6Clock(){
             // dateTime is "14:05 周四" (or "MM月dd日 HH:mm:ss 周四" on ui4).
             // Keep only the clock portion before the weekday.
@@ -466,10 +476,20 @@ public abstract class SharedTvUi implements TvUi {
             return sp>0?date.substring(0,sp).trim():date;
         }
         private void cardLines(Canvas canvas,float left,float available,float d){
-            // Center the complete four-line block using font metrics rather than
+            // Center the complete block using font metrics rather than
             // baseline offsets, so visible top/bottom padding is equal.
             p.setTypeface(Typeface.DEFAULT);p.setTextSize(18);
             float top=p.ascent();p.setTextSize(16);float bottom=p.descent();
+            if(TV_MINIMAL){
+                // [tv-build] 只保留「直播播放中 + 当前/下一节目」三行，整体垂直居中。
+                // 隐藏线路、设置/列表/换源图标行与时间。
+                String status=playbackStatusNoLine();
+                float first3=(getHeight()/d-(48+bottom-top))/2-top;
+                text(canvas,status,left,first3,18,0xffeeeeef,available);
+                text(canvas,programs.length>0?programs[0]:data.getString("info",""),left,first3+24,16,0xffcbd0d5,available);
+                text(canvas,programs.length>1?programs[1]:"",left,first3+48,16,0xffcbd0d5,available);
+                return;
+            }
             float first=(getHeight()/d-(72+bottom-top))/2-top;
             text(canvas,data.getString("status",""),left,first,18,0xffeeeeef,available);
             text(canvas,programs.length>0?programs[0]:data.getString("info",""),left,first+24,16,0xffcbd0d5,available);

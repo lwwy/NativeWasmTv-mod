@@ -6,14 +6,16 @@ import xiao.bu.tv.skin.TvUi;
 final class TvUiSettingsMenu implements TvUi.Events {
     interface Host {Bundle state();Bundle groups();void group(String id,boolean visible);void setting(String key,Object value);void source(int index);void navigate(String destination);}
     private final Host host;private final TvUiMenu menu;
-    static final int BROWSER_CATEGORY=3;
+    // [tv-build] The TV menu is not used as a browser entry point; keep this index
+    // in range (0-7) so any legacy navigate() callback falls back safely.
+    static final int BROWSER_CATEGORY=0;
     private Bundle groupChoices;
-    // [lwwy-mod] Hidden settings entries. The menu is built from these arrays, so a
-    // hidden category is removed from both keys[] and titles[] and all downstream
-    // option indices are remapped in options()/action() below. Functionality is
-    // only hidden from the UI, not disabled in the app.
-    private static final String[] keys={"source","decode","channels","display"};
-    private static final String[] titles={"线路选择","解码方式","频道管理","显示设置"};
+    // [tv-build] TV-oriented menu: 8 categories, all useful on a big screen with a
+    // remote. Kept: source/ratio/decode/timeout/channels/display(网速+调试)/ui-size/
+    // theme. Removed as too technical or TV-irrelevant: 版本信息/渲染方式/偏好设置.
+    // Functionality is only hidden from the UI, not disabled in the app.
+    private static final String[] keys={"source","ratio","decode","timeout","channels","display","ui-size","theme"};
+    private static final String[] titles={"线路选择","画面比例","解码方式","超时换源","频道管理","显示设置","界面大小","界面主题"};
     TvUiSettingsMenu(Host host,TvUiMenu menu){this.host=host;this.menu=menu;}
     Bundle initial(){Bundle b=new Bundle();b.putStringArray("categories",titles);return b;}
     private static Bundle choices(String[] items,int selected){Bundle b=new Bundle();b.putStringArray("items",items);b.putInt("selected",selected);return b;}
@@ -28,14 +30,22 @@ final class TvUiSettingsMenu implements TvUi.Events {
             String[] rows=new String[names.length];for(int i=0;i<names.length;i++)rows[i]=check(names[i],shown[i]);
             return choices(rows,-1);
         }
-        // [lwwy-mod] display: keep only 显示网速/调试信息.
+        // [tv-build] display: keep 显示网速/调试信息.
         if("display".equals(key))return choices(new String[]{check("显示网速",s.getBoolean("speed")),check("调试信息",s.getBoolean("debug"))},-1);
-        // [lwwy-mod] preferences: keep only 界面主题.
-        if("preferences".equals(key))return choices(new String[]{"界面主题"},-1);
-        // [lwwy-mod] version: show build number only; 检查更新 hidden.
-        Bundle versionChoices=choices(new String[]{s.getString("version")},-1);
-        versionChoices.putInt("firstEnabled",1);
-        return versionChoices;
+        // [tv-build] 界面大小: inline the six scale modes.
+        if("ui-size".equals(key)){
+            String[] labels={"80%","90%","100%","125%","150%","200%"};
+            String[] modes={"small","slightly_small","standard","large","extra_large","extra_extra_large"};
+            int selected=0;for(int i=0;i<modes.length;i++)if(modes[i].equals(s.getString("uiScale")))selected=i;
+            return choices(labels,selected);
+        }
+        // [tv-build] 界面主题: inline the six built-in themes.
+        if("theme".equals(key)){
+            String[] ids=TvUiPlugin.IDS;String current=s.getString("themeId");
+            int selected=0;for(int i=0;i<ids.length;i++)if(ids[i].equals(current))selected=i;
+            return choices(TvUiPlugin.NAMES,selected);
+        }
+        return choices(new String[0],-1);
     }
     public void action(int category,int option){if(category<0||category>=keys.length)return;Bundle s=host.state();String key=keys[category];
         if("channels".equals(key)){
@@ -47,12 +57,12 @@ final class TvUiSettingsMenu implements TvUi.Events {
         else if("ratio".equals(key))host.setting("videoScaleMode",new String[]{"fit","stretch","18:9","16:9","4:3","fill","blur"}[option]);
         else if("decode".equals(key))host.setting("decodeMode",new String[]{"auto","hardware","software"}[option]);
         else if("timeout".equals(key))host.setting("autoSwitchSourceSeconds",option*5);
-        // [lwwy-mod] remapped: display keeps only 0=网速,1=调试.
+        // [tv-build] display: 0=网速, 1=调试.
         else if("display".equals(key)){if(option==0)host.setting("showNetworkSpeed",!s.getBoolean("speed"));else if(option==1)host.setting("showDebugInfo",!s.getBoolean("debug"));}
-        // [lwwy-mod] remapped: only 界面主题 survives.
-        else if("preferences".equals(key)){if(option==0)go("styles");}
-        // [lwwy-mod] version: 检查更新 hidden, no clickable action remains.
-        else if("browser".equals(key))go("browser:"+option);
+        // [tv-build] 界面大小: map inline option to the six scale modes.
+        else if("ui-size".equals(key)){String[] modes={"small","slightly_small","standard","large","extra_large","extra_extra_large"};if(option>=0&&option<modes.length)host.setting("uiScaleMode",modes[option]);}
+        // [tv-build] 界面主题: navigate to style:"<id>" which MainActivity handles.
+        else if("theme".equals(key)){if(option>=0&&option<TvUiPlugin.IDS.length)go("style:"+TvUiPlugin.IDS[option]);}
     }
     private void go(String where){menu.dismiss();host.navigate(where);}
     public void dismiss(){menu.dismiss();}
