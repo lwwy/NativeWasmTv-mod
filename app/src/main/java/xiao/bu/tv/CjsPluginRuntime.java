@@ -47,6 +47,73 @@ public final class CjsPluginRuntime {
         String abi = currentAbi(), previous = preferences().getString("last_host_abi", "");
         abiChangedAtStartup = previous.length() > 0 && !abi.equals(previous);
         if (!abi.equals(previous)) preferences().edit().putString("last_host_abi", abi).apply();
+        seedBundledPlugins();
+    }
+
+    // [lwwy-mod] Seed the plugins bundled in assets on first run so playback does
+    // not depend on downloading catalog.json + *.so from GitHub at cold start
+    // (slow / failing on CN networks). Runs once: only when no local catalog
+    // exists. The normal online update path stays intact for later upgrades.
+    private static void seedBundledPlugins() {
+        File catalog = new File(root(), "catalog.json");
+        if (catalog.isFile()) return;
+        String profile = currentProfile();
+        // Bundled binaries are arm64/armv7/x86 per profile; skip if this profile
+        // was not shipped to avoid installing a mismatched .so.
+        if (!"arm64".equals(profile)) return;
+        try {
+            byte[] manifest = readAsset("cjs-bundled/catalog.json");
+            if (manifest == null || manifest.length == 0) return;
+            JSONObject versions = new JSONObject(new String(readAsset("cjs-bundled/version.json"), "UTF-8"));
+            File base = new File(root(), "cjs-sites-v5-seed");
+            if (!base.isDirectory() && !base.mkdirs()) return;
+            File catalogTmp = new File(base, "catalog.json");
+            writeAndSync(catalogTmp, manifest);
+            if (!catalogTmp.renameTo(catalog)) {
+                writeAndSync(catalog, manifest);
+            }
+            SharedPreferences.Editor editor = preferences().edit();
+            Iterator<String> ids = versions.keys();
+            while (ids.hasNext()) {
+                String id = ids.next();
+                int version = versions.optInt(id, 0);
+                if (version <= 0) continue;
+                String prefix = "cjs-bundled/sites/" + id + "/" + version + "/";
+                File dir = new File(root(), id + "/" + profile + "/" + version);
+                if (!dir.isDirectory() && !dir.mkdirs()) continue;
+                boolean ok = true;
+                String[] names = {"runtime.json", id.equals("yangshipin.cn") ? "yangshipin.so" : "cctv.so",
+                        "abi.txt", "profile.txt"};
+                for (String name : names) {
+                    byte[] data = readAsset(prefix + name);
+                    if (data == null || data.length == 0) { ok = false; break; }
+                    writeAndSync(new File(dir, name), data);
+                }
+                if (ok) {
+                    editor.putInt(id + ":" + profile + ":active", version);
+                    editor.remove(id + ":" + profile + ":pending");
+                }
+            }
+            editor.commit();
+            catalogReadAttempted = false;
+            AppLog.i(TAG, "Seeded bundled plugins from assets (profile=" + profile + ")");
+        } catch (Throwable error) {
+            AppLog.w(TAG, "Unable to seed bundled plugins", error);
+        }
+    }
+
+    private static byte[] readAsset(String path) throws IOException {
+        InputStream input = null;
+        try {
+            input = context.getAssets().open(path);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) > 0) out.write(buffer, 0, read);
+            return out.toByteArray();
+        } finally {
+            if (input != null) input.close();
+        }
     }
     private static Context requireContext() {
         if (context == null) throw new IllegalStateException("CJS runtime not initialized");
