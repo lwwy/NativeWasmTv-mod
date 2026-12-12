@@ -311,6 +311,8 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
     private static final int NUMERIC_CHANNEL_MAX_DIGITS = 4;
     private final WebChannelInfo webChannelInfo = new WebChannelInfo();
     private static final int LOCAL_PLAYLIST_PERMISSION_REQUEST = 4201;
+    // [tv-build] 应用内导入直播源的文件选择器请求码
+    private static final int PLAYLIST_IMPORT_REQUEST = 4210;
 
     private static final int CAST_LOCAL_NETWORK_PERMISSION_REQUEST = 4205;
     private static final int WIFI_DIRECT_PERMISSION_REQUEST = 4206;
@@ -2877,6 +2879,88 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         else openManagementPage();
     }
 
+    // [tv-build] 应用内导入直播源：直接调本地导入 + 源列表刷新，完全不依赖网页管理服务。
+    private void openPlaylistImport(){
+        Intent intent;
+        if(android.os.Build.VERSION.SDK_INT>=19){
+            intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+        }else{
+            intent=new Intent(Intent.ACTION_GET_CONTENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+        }
+        intent.setType("*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try{
+            startActivityForResult(Intent.createChooser(intent,"选择直播源文件（m3u / txt）"),PLAYLIST_IMPORT_REQUEST);
+        }catch(Exception error){
+            Toast.makeText(this,"无法打开文件选择器",Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private byte[] readUriBytes(Uri uri)throws IOException{
+        InputStream input=getContentResolver().openInputStream(uri);
+        if(input==null)throw new IOException("无法读取所选文件");
+        ByteArrayOutputStream output=new ByteArrayOutputStream();
+        try{
+            byte[] buffer=new byte[8192];int n;
+            while((n=input.read(buffer))>0)output.write(buffer,0,n);
+        }finally{
+            try{input.close();}catch(IOException ignored){}
+        }
+        return output.toByteArray();
+    }
+
+    private void importPlaylistFromUri(Uri uri){
+        TvUiPlugin.execute(()->{
+            try{
+                byte[] bytes=readUriBytes(uri);
+                if(bytes==null||bytes.length==0){
+                    runOnUiThread(()->{if(!isFinishing())Toast.makeText(this,"所选文件为空",Toast.LENGTH_SHORT).show();});
+                    return;
+                }
+                String name=importedSourceName(uri);
+                String id="import_"+Long.toHexString(System.currentTimeMillis());
+                PlaylistManager.ImportedFile imported=playlistManager.importLocalPlaylist(id,name,bytes);
+                JSONArray sources=playlistManager.getSourcesJson();
+                sources.put(new JSONObject().put("id",id).put("name",name)
+                        .put("location",imported.location).put("enabled",true));
+                IMediaPlayer pausedPlayer=pausePlaybackForCatalogRefresh();
+                try{
+                    PlaylistManager.UpdateResult result=playlistManager.updateSources(sources);
+                    final int[] channelCount={0};
+                    for(ChannelCatalog.Group group:result.groups)channelCount[0]+=group.channels.length;
+                    applyPlaylistGroups(result.groups);
+                    final int count=channelCount[0];final String sourceName=name;
+                    runOnUiThread(()->{if(!isFinishing())Toast.makeText(this,
+                            "已导入「"+sourceName+"」· "+count+" 个频道",Toast.LENGTH_LONG).show();});
+                }finally{
+                    resumePlaybackAfterCatalogRefresh(pausedPlayer);
+                }
+            }catch(final Exception error){
+                runOnUiThread(()->{if(!isFinishing())Toast.makeText(this,
+                        "导入失败："+error.getMessage(),Toast.LENGTH_LONG).show();});
+            }
+        });
+    }
+
+    private String importedSourceName(Uri uri){
+        String name=null;
+        try{
+            android.database.Cursor cursor=getContentResolver().query(uri,null,null,null,null);
+            if(cursor!=null){
+                try{
+                    int index=cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                    if(index>=0&&cursor.moveToFirst())name=cursor.getString(index);
+                }finally{cursor.close();}
+            }
+        }catch(Exception ignored){}
+        if(name==null||name.trim().isEmpty())name="导入的频道源";
+        int dot=name.lastIndexOf('.');
+        if(dot>0)name=name.substring(0,dot);
+        return name;
+    }
+
     private void openWebManagement() {
         // Some tablets (e.g. C900) have "tv" in their product identifier.
         // Explicit TV mode wins; otherwise keep tablet layout ahead of that heuristic.
@@ -2940,6 +3024,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
                 switch(destination){
                     case "qr": // Compatibility with older menu destinations.
                     case "manage":openWebManagement();break;
+                    case "import":openPlaylistImport();break;
                     case "list":openChannelList();break;
                     case "favorite":showChannelMenu(currentGroupIndex);toggleBrowsingChannelFavorite(currentChannelIndex);break;
                     case "cache":if(!cacheClearRequested){cacheClearRequested=true;showCacheClearToast("正在清理缓存…");applyTvUiSetting("clearWebCache",true);}else showCacheClearToast("正在清理缓存，请稍候…");break;
@@ -18312,6 +18397,10 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
     }
 
     @Override protected void onActivityResult(int request,int result,Intent data) {
+        if(request==PLAYLIST_IMPORT_REQUEST){
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null)importPlaylistFromUri(data.getData());
+            return;
+        }
         if(jarChannelRuntime!=null&&jarChannelRuntime.fileResult(request,result,data))return;
         super.onActivityResult(request,result,data);
     }

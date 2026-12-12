@@ -7,15 +7,15 @@ final class TvUiSettingsMenu implements TvUi.Events {
     interface Host {Bundle state();Bundle groups();void group(String id,boolean visible);void setting(String key,Object value);void source(int index);void navigate(String destination);}
     private final Host host;private final TvUiMenu menu;
     // [tv-build] The TV menu is not used as a browser entry point; keep this index
-    // in range (0-7) so any legacy navigate() callback falls back safely.
+    // in range (0-8) so any legacy navigate() callback falls back safely.
     static final int BROWSER_CATEGORY=0;
     private Bundle groupChoices;
-    // [tv-build] TV-oriented menu: 8 categories, all useful on a big screen with a
+    // [tv-build] TV-oriented menu: 9 categories, all useful on a big screen with a
     // remote. Kept: source/ratio/decode/timeout/channels/display(网速+调试)/ui-size/
-    // theme. Removed as too technical or TV-irrelevant: 版本信息/渲染方式/偏好设置.
+    // theme + import(导入直播源). Removed as too technical or TV-irrelevant: 版本信息/渲染方式/偏好设置.
     // Functionality is only hidden from the UI, not disabled in the app.
-    private static final String[] keys={"source","ratio","decode","timeout","channels","display","ui-size","theme"};
-    private static final String[] titles={"线路选择","画面比例","解码方式","超时换源","频道管理","显示设置","界面大小","界面主题"};
+    private static final String[] keys={"source","ratio","decode","timeout","channels","display","ui-size","theme","import"};
+    private static final String[] titles={"线路选择","画面比例","解码方式","超时换源","频道管理","显示设置","界面大小","界面主题","导入直播源"};
     TvUiSettingsMenu(Host host,TvUiMenu menu){this.host=host;this.menu=menu;}
     Bundle initial(){Bundle b=new Bundle();b.putStringArray("categories",titles);return b;}
     private static Bundle choices(String[] items,int selected){Bundle b=new Bundle();b.putStringArray("items",items);b.putInt("selected",selected);return b;}
@@ -39,12 +39,20 @@ final class TvUiSettingsMenu implements TvUi.Events {
             int selected=0;for(int i=0;i<modes.length;i++)if(modes[i].equals(s.getString("uiScale")))selected=i;
             return choices(labels,selected);
         }
-        // [tv-build] 界面主题: inline the six built-in themes.
+        // [tv-build] 界面主题: hide 原版界面(builtin), only expose ui2-ui6.
+        // builtin stays as the internal crash-safe fallback (never offered here).
         if("theme".equals(key)){
-            String[] ids=TvUiPlugin.IDS;String current=s.getString("themeId");
+            String[] allIds=TvUiPlugin.IDS;String[] allNames=TvUiPlugin.NAMES;
+            String[] ids=new String[allIds.length-1];String[] names=new String[allNames.length-1];
+            System.arraycopy(allIds,1,ids,0,ids.length);
+            System.arraycopy(allNames,1,names,0,names.length);
+            String current=s.getString("themeId");
             int selected=0;for(int i=0;i<ids.length;i++)if(ids[i].equals(current))selected=i;
-            return choices(TvUiPlugin.NAMES,selected);
+            if("builtin".equals(current)||current.isEmpty())selected=2; // default to ui3 (蓝色卡片)
+            return choices(names,selected);
         }
+        // [tv-build] 导入直播源: informational row; action() handles the click.
+        if("import".equals(key))return choices(new String[]{"从本地文件导入 m3u / txt"},0);
         return choices(new String[0],-1);
     }
     public void action(int category,int option){if(category<0||category>=keys.length)return;Bundle s=host.state();String key=keys[category];
@@ -61,8 +69,10 @@ final class TvUiSettingsMenu implements TvUi.Events {
         else if("display".equals(key)){if(option==0)host.setting("showNetworkSpeed",!s.getBoolean("speed"));else if(option==1)host.setting("showDebugInfo",!s.getBoolean("debug"));}
         // [tv-build] 界面大小: map inline option to the six scale modes.
         else if("ui-size".equals(key)){String[] modes={"small","slightly_small","standard","large","extra_large","extra_extra_large"};if(option>=0&&option<modes.length)host.setting("uiScaleMode",modes[option]);}
-        // [tv-build] 界面主题: navigate to style:"<id>" which MainActivity handles.
-        else if("theme".equals(key)){if(option>=0&&option<TvUiPlugin.IDS.length)go("style:"+TvUiPlugin.IDS[option]);}
+        // [tv-build] 界面主题: options are ui2-ui6 (builtin hidden); +1 offset into IDS.
+        else if("theme".equals(key)){int idx=option+1;if(idx>=1&&idx<TvUiPlugin.IDS.length)go("style:"+TvUiPlugin.IDS[idx]);}
+        // [tv-build] 导入直播源: open the in-app local file picker (no web backend).
+        else if("import".equals(key)){go("import");}
     }
     private void go(String where){menu.dismiss();host.navigate(where);}
     public void dismiss(){menu.dismiss();}

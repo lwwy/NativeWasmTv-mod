@@ -62,7 +62,7 @@ jobs:
         # tv-build 分支：纯电视端包，包名 xiao.bu.tv.tv，与原版/手机 mod 版三者共存。
         # -PwithoutBrowserCore 跳过私有内核；authority/广播 action 随包名自动隔离。
         # debug 用 Android 默认调试签名，可直接安装。
-        run: ./gradlew -PwithoutBrowserCore -PapplicationIdOverride=xiao.bu.tv.tv -PversionCodeOverride=32 -PversionNameOverride=1.8.3-tv3 ${{ steps.tasks.outputs.value }} --console=plain --stacktrace
+        run: ./gradlew -PwithoutBrowserCore -PapplicationIdOverride=xiao.bu.tv.tv -PversionCodeOverride=35 -PversionNameOverride=1.8.3-tv6 ${{ steps.tasks.outputs.value }} --console=plain --stacktrace
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
