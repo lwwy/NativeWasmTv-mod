@@ -76,10 +76,24 @@ jobs:
         # release 用 .signing 正式签名，与本地交付包签名一致，可直接覆盖安装。
         run: ./gradlew -PwithoutBrowserCore -PapplicationIdOverride=xiao.bu.tv.tv -PversionCodeOverride=35 -PversionNameOverride=1.8.3-tv6 ${{ steps.tasks.outputs.value }} --console=plain --stacktrace
 
+      - name: Rename APK to local naming convention
+        # 与本地交付包同名：nTv-arm64-TV版-tv6.apk，下载解压即用。
+        run: |
+          for abi in arm32 arm64 x86; do
+            src="app/build/outputs/apk/${abi}/release/app-${abi}-release.apk"
+            [ -f "$src" ] || continue
+            case "$abi" in
+              arm64) cp "$src" "nTv-arm64-TV版-tv6.apk" ;;
+              arm32) cp "$src" "nTv-arm32-TV版-tv6.apk" ;;
+              x86)   cp "$src" "nTv-x86-TV版-tv6.apk" ;;
+            esac
+          done
+          ls -lh nTv-*.apk
+
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ntv-apk-tv-${{ github.event.inputs.abi }}
-          path: app/build/outputs/apk/**/release/*.apk
+          name: nTv-TV版-tv6-${{ github.event.inputs.abi }}
+          path: nTv-*.apk
           if-no-files-found: error
           retention-days: 30
