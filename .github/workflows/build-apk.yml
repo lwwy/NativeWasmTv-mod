@@ -48,26 +48,38 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      - name: Restore release signing keystore
+        # 从仓库 secrets 还原正式签名密钥，确保本地与云端使用同一把钥匙。
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          KEY_INFO: ${{ secrets.SIGNING_KEY_INFO }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "Missing secret SIGNING_KEYSTORE_B64"; exit 1; }
+          mkdir -p .signing
+          printf '%s' "$KEYSTORE_B64" | base64 -d > .signing/iptv-release.jks
+          printf '%s' "$KEY_INFO" > .signing/keystore-info.properties
+          ls -l .signing/
+
       - name: Choose Gradle tasks
         id: tasks
         run: |
           case "${{ github.event.inputs.abi }}" in
-            arm64) echo "value=:app:assembleArm64Debug" >> $GITHUB_OUTPUT ;;
-            arm32) echo "value=:app:assembleArm32Debug" >> $GITHUB_OUTPUT ;;
-            x86)   echo "value=:app:assembleX86Debug" >> $GITHUB_OUTPUT ;;
-            all)   echo "value=:app:assembleArm32Debug :app:assembleArm64Debug :app:assembleX86Debug" >> $GITHUB_OUTPUT ;;
+            arm64) echo "value=:app:assembleArm64Release" >> $GITHUB_OUTPUT ;;
+            arm32) echo "value=:app:assembleArm32Release" >> $GITHUB_OUTPUT ;;
+            x86)   echo "value=:app:assembleX86Release" >> $GITHUB_OUTPUT ;;
+            all)   echo "value=:app:assembleArm32Release :app:assembleArm64Release :app:assembleX86Release" >> $GITHUB_OUTPUT ;;
           esac
 
-      - name: Build APK (debug signed, installable)
+      - name: Build APK (release signed, installable)
         # tv-build 分支：纯电视端包，包名 xiao.bu.tv.tv，与原版/手机 mod 版三者共存。
         # -PwithoutBrowserCore 跳过私有内核；authority/广播 action 随包名自动隔离。
-        # debug 用 Android 默认调试签名，可直接安装。
+        # release 用 .signing 正式签名，与本地交付包签名一致，可直接覆盖安装。
         run: ./gradlew -PwithoutBrowserCore -PapplicationIdOverride=xiao.bu.tv.tv -PversionCodeOverride=35 -PversionNameOverride=1.8.3-tv6 ${{ steps.tasks.outputs.value }} --console=plain --stacktrace
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ntv-apk-tv-${{ github.event.inputs.abi }}
-          path: app/build/outputs/apk/**/debug/*.apk
+          path: app/build/outputs/apk/**/release/*.apk
           if-no-files-found: error
           retention-days: 30
